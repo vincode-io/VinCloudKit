@@ -6,6 +6,9 @@ import Foundation
 import CloudKit
 import Testing
 import OrderedCollections
+#if canImport(UIKit)
+import UIKit
+#endif
 @testable import VinCloudKit
 
 @MainActor
@@ -186,6 +189,47 @@ final class VCKModelTests {
 		
 		#expect(merged == ["d", "f", "b", "e"])
 	}
+
+	#if canImport(UIKit)
+	@Test(arguments: [
+		("abc", "aXbc", "abcS", "aXbcS"),
+		("The fox", "The quick brown fox", "The fox jumps", "The quick brown fox jumps"),
+		("The quick fox", "The quick brown fox", "The quick fox jumps", "The quick brown fox jumps"),
+		("Alpha beta", "Alpha LOCAL beta", "Alpha beta SERVER", "Alpha LOCAL beta SERVER"),
+		("abcdefghij", "abcdefghXXXXXXij", "abcdefghijS", "abcdefghXXXXXXijS"),
+		("abcdef", "bcdef", "abcXdef", "bcXdef"),
+		("abcdef", "cdef", "abcdeXf", "cdeXf"),
+		("The quick fox", "The fox", "The quick fox jumps", "The fox jumps"),
+		("The quick brown fox", "The quick fox", "The brown fox", "The fox"),
+		("Hello world", "Hello 😀 world", "Hello world 🎉", "Hello 😀 world 🎉"),
+		("abc", "abcX", "abcX", "abcX"),
+	])
+	func resolveTextConflict(ancestor: String, client: String, server: String, expected: String) {
+		let merged = MockModel().merge(client: NSAttributedString(string: client),
+									   ancestor: NSAttributedString(string: ancestor),
+									   server: NSAttributedString(string: server))
+
+		#expect(merged?.string == expected)
+	}
+
+	@Test func resolveTextConflictKeepsAttributes() throws {
+		let bold = [NSAttributedString.Key.font: UIFont.boldSystemFont(ofSize: 12)]
+
+		let ancestor = NSAttributedString(string: "The fox")
+		let client = NSMutableAttributedString(string: "The ")
+		client.append(NSAttributedString(string: "quick", attributes: bold))
+		client.append(NSAttributedString(string: " fox"))
+		let server = NSMutableAttributedString(string: "The fox ")
+		server.append(NSAttributedString(string: "jumps", attributes: bold))
+
+		let merged = try #require(MockModel().merge(client: client, ancestor: ancestor, server: server))
+
+		#expect(merged.string == "The quick fox jumps")
+		#expect(merged.attribute(.font, at: 4, effectiveRange: nil) != nil)
+		#expect(merged.attribute(.font, at: 10, effectiveRange: nil) == nil)
+		#expect(merged.attribute(.font, at: 14, effectiveRange: nil) != nil)
+	}
+	#endif
 
 }
 

@@ -73,25 +73,45 @@ public extension VCKModel {
 				fatalError("We should always have all 3 values for a 3 way merge.")
 			}
 
-			let clientOffsetChanges = buildClientOffsetChanges(client.string, ancestor.string)
-			
-			let serverDiff = server.string.difference(from: ancestor.string).inferringMoves()
-			let merged = NSMutableAttributedString(attributedString: client)
-				
-			for change in serverDiff {
-				switch change {
-				case .insert(let offset, _, let associated):
-					let (serverOffset, newOffset) = computeClientOffset(clientOffsetChanges: clientOffsetChanges, maxLength: merged.length, offset: offset, associated: associated)
-					let serverAttrString = server.attributedSubstring(from: NSRange(location: serverOffset, length: 1))
-					merged.insert(serverAttrString, at: newOffset)
-				case .remove(let offset, _, let associated):
-					let (_, newOffset) = computeClientOffset(clientOffsetChanges: clientOffsetChanges, maxLength: merged.length, offset: offset, associated: associated)
-					if newOffset < merged.length {
-						merged.deleteCharacters(in: NSRange(location: newOffset, length: 1))
+			let ancestorCharacters = Array(ancestor.string)
+			let clientCharacters = Array(client.string)
+			let serverCharacters = Array(server.string)
+
+			let clientEdits = VCKTextEdits(ancestor: ancestorCharacters, changed: clientCharacters)
+			let serverEdits = VCKTextEdits(ancestor: ancestorCharacters, changed: serverCharacters)
+
+			let clientRanges = characterRanges(client.string)
+			let serverRanges = characterRanges(server.string)
+
+			let merged = NSMutableAttributedString()
+
+			// Walk the ancestor, emitting each side's insertions at the gap they were made in, followed by the
+			// ancestor character if neither side removed it. Everything is placed using ancestor coordinates,
+			// so neither side's edits can shift the other's.
+			for ancestorOffset in 0...ancestorCharacters.count {
+				let clientInserts = clientEdits.insertions[ancestorOffset] ?? []
+				let serverInserts = serverEdits.insertions[ancestorOffset] ?? []
+
+				for clientOffset in clientInserts {
+					merged.append(client.attributedSubstring(from: clientRanges[clientOffset]))
+				}
+
+				// Don't duplicate text if both sides typed the same thing in the same place
+				let clientInsertedText = clientInserts.map { clientCharacters[$0] }
+				let serverInsertedText = serverInserts.map { serverCharacters[$0] }
+				if serverInsertedText != clientInsertedText {
+					for serverOffset in serverInserts {
+						merged.append(server.attributedSubstring(from: serverRanges[serverOffset]))
 					}
 				}
+
+				guard ancestorOffset < ancestorCharacters.count,
+					  !serverEdits.removals.contains(ancestorOffset),
+					  let clientOffset = clientEdits.retained[ancestorOffset] else { continue }
+
+				merged.append(client.attributedSubstring(from: clientRanges[clientOffset]))
 			}
-				
+
 			return merged
 		}
 	}
@@ -187,7 +207,12 @@ private extension VCKModel {
 		
 		return (serverOffset, newOffset)
 	}
-	
+
+	// The NSString range of each Character, so that Character diff offsets can be used with NSAttributedString.
+	func characterRanges(_ string: String) -> [NSRange] {
+		return string.indices.map { NSRange($0..<string.index(after: $0), in: string) }
+	}
+
 }
 
 public struct CloudKitModelRecordWrapper: VCKModel {
